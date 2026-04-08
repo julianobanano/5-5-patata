@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Torre Central GOD+ FINAL</title>
+<style>
+body { margin:0; background:#0a0a0a; overflow:hidden; }
+canvas { display:block; }
+#ui { position:absolute; top:10px; left:10px; color:white; font-family:Arial; }
+#bar {
+  position:absolute; bottom:0; width:100%; height:90px;
+  background:#111; display:flex; justify-content:center; align-items:center; gap:20px;
+}
+.plant { padding:10px; border:2px solid white; background:#222; }
+.selected { border-color:lime; }
+</style>
+</head>
+<body>
+
+<div id="ui"></div>
+<div id="bar"></div>
+<canvas id="game"></canvas>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const ui = document.getElementById("ui");
+const bar = document.getElementById("bar");
+
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+
+const center = { x: canvas.width/2, y: canvas.height/2 };
+
+let enemies=[], plants=[], bullets=[];
+let towerHP=100, money=100, wave=1;
+
+let enemiesToSpawn=0, spawning=false, waveFinished=false;
+
+let rebirthCoins=0, inShop=false;
+let upgrades={damage:0,speed:0,crit:0,aoe:0};
+
+let selectedPlant=0;
+let shake=0;
+
+// 🌱 PLANTAS
+const plantTypes=[
+  {name:"Básica", cost:50, cooldown:30, damage:3, color:"#3cff5c"},
+  {name:"Rápida", cost:90, cooldown:10, damage:1.8, crit:0.35, color:"#5ce1ff"},
+  {name:"Tanque", cost:140, cooldown:75, damage:6, aoe:60, color:"#ffaa33"},
+  {name:"Hielo", cost:100, cooldown:45, damage:1.2, slow:0.7, range:80, color:"#a0e9ff"}
+];
+
+// UI
+function updateBar(){
+  bar.innerHTML="";
+  plantTypes.forEach((p,i)=>{
+    let d=document.createElement("div");
+    d.className="plant"+(i===selectedPlant?" selected":"");
+    d.innerHTML=`${i+1} ${p.name}<br>$${p.cost}`;
+    bar.appendChild(d);
+  });
+}
+updateBar();
+
+// input
+window.addEventListener("keydown",e=>{
+  if(inShop){
+    if(e.key===" "){resetRun();inShop=false;}
+    return;
+  }
+
+  if(e.key===" ") startWave();
+  if(e.key==="1") selectedPlant=0;
+  if(e.key==="2") selectedPlant=1;
+  if(e.key==="3") selectedPlant=2;
+  if(e.key==="4") selectedPlant=3;
+
+  updateBar();
+});
+
+canvas.addEventListener("click",e=>{
+  let t=plantTypes[selectedPlant];
+  if(money>=t.cost){
+    plants.push({x:e.clientX,y:e.clientY,cooldown:0,type:t});
+    money-=t.cost;
+  }
+});
+
+function resetRun(){
+  enemies=[];plants=[];bullets=[];
+  towerHP=100;money=100;wave=1;
+  spawning=false;waveFinished=false;
+}
+
+// waves
+function startWave(){
+  if(!spawning){
+    enemiesToSpawn=5+wave*2;
+    spawning=true;
+    waveFinished=false;
+
+    if(wave%5===0){
+      enemies.push({x:0,y:Math.random()*canvas.height,hp:120+wave*12,speed:0.8,type:"boss"});
+    }
+  }
+}
+
+function spawnEnemy(){
+  if(!spawning || enemiesToSpawn<=0) return;
+
+  let side=Math.floor(Math.random()*4);
+  let x=side<2?(side===0?0:canvas.width):Math.random()*canvas.width;
+  let y=side>=2?(side===2?0:canvas.height):Math.random()*canvas.height;
+
+  let e;
+  if(wave<3){
+    e={x,y,hp:3+wave*0.5,speed:1,type:"normal"};
+  }else{
+    let r=Math.random();
+    if(r<0.4)e={x,y,hp:5+wave,speed:1.3,type:"normal"};
+    else if(r<0.65)e={x,y,hp:3+wave*0.5,speed:2,type:"fast"};
+    else if(r<0.85)e={x,y,hp:12+wave*2,speed:0.8,type:"tank"};
+    else e={x,y,hp:5+wave,speed:1.2,type:"split"};
+  }
+
+  enemies.push(e);
+  enemiesToSpawn--;
+
+  // 🔥 FIX RONDAS
+  if(enemiesToSpawn <= 0){
+    spawning = false;
+  }
+}
+setInterval(spawnEnemy,600);
+
+// loop
+function gameLoop(){
+
+  ctx.setTransform(1,0,0,1,(Math.random()-0.5)*shake,(Math.random()-0.5)*shake);
+  shake*=0.9;
+
+  ctx.fillStyle="#0a0a0a";
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+
+  // torre
+  ctx.fillStyle="#aa44ff";
+  ctx.beginPath();
+  ctx.arc(center.x,center.y,30,0,Math.PI*2);
+  ctx.fill();
+
+  // plantas
+  plants.forEach(p=>{
+    ctx.fillStyle=p.type.color;
+    ctx.beginPath();
+    ctx.arc(p.x,p.y,10,0,Math.PI*2);
+    ctx.fill();
+
+    p.cooldown--;
+
+    if(p.cooldown<=0){
+
+      // ❄️ HIELO ONDA
+      if(p.type.name==="Hielo"){
+        enemies.forEach(e=>{
+          let d=Math.hypot(e.x-p.x,e.y-p.y);
+          if(d<p.type.range){
+            e.hp-=p.type.damage;
+            e.speed*=p.type.slow;
+          }
+        });
+
+        ctx.strokeStyle="#a0e9ff";
+        ctx.beginPath();
+        ctx.arc(p.x,p.y,p.type.range,0,Math.PI*2);
+        ctx.stroke();
+
+        p.cooldown=p.type.cooldown*(1-upgrades.speed*0.1);
+        return;
+      }
+
+      // enemigo más cercano
+      let t = enemies.reduce((closest, e) => {
+        let d1 = Math.hypot(e.x - p.x, e.y - p.y);
+        let d2 = closest ? Math.hypot(closest.x - p.x, closest.y - p.y) : Infinity;
+        return d1 < d2 ? e : closest;
+      }, null);
+
+      if(!t) return;
+
+      bullets.push({
+        x:p.x,y:p.y,target:t,
+        damage:p.type.damage,
+        aoe:p.type.aoe||0,
+        crit:p.type.crit||0
+      });
+
+      p.cooldown=p.type.cooldown;
+    }
+  });
+
+  // balas
+  bullets.forEach((b,i)=>{
+    let dx=b.target.x-b.x;
+    let dy=b.target.y-b.y;
+    let d=Math.hypot(dx,dy);
+
+    b.x+=dx/d*6;
+    b.y+=dy/d*6;
+
+    ctx.fillStyle="white";
+    ctx.fillRect(b.x,b.y,4,4);
+
+    if(d<10){
+      let dmg=b.damage;
+      if(b.crit && Math.random()<b.crit){
+        dmg*=2;
+        shake=10;
+      }
+
+      b.target.hp-=dmg;
+
+      if(b.aoe){
+        enemies.forEach(e=>{
+          if(Math.hypot(e.x-b.x,e.y-b.y)<b.aoe){
+            e.hp-=dmg*0.7;
+          }
+        });
+      }
+
+      bullets.splice(i,1);
+    }
+  });
+
+  // enemigos
+  enemies.forEach((e,i)=>{
+    let dx=center.x-e.x;
+    let dy=center.y-e.y;
+    let d=Math.hypot(dx,dy);
+
+    e.x+=dx/d*e.speed;
+    e.y+=dy/d*e.speed;
+
+    ctx.fillStyle="#ff4444";
+    ctx.beginPath();
+    ctx.arc(e.x,e.y,12,0,Math.PI*2);
+    ctx.fill();
+
+    if(d<30){
+      towerHP-=0.3;
+    }
+
+    if(e.hp<=0){
+      money+=10;
+
+      if(e.type==="split"){
+        for(let k=0;k<2;k++){
+          enemies.push({x:e.x,y:e.y,hp:2,speed:2,type:"fast"});
+        }
+      }
+
+      enemies.splice(i,1);
+    }
+  });
+
+  // avanzar ronda
+  if(!spawning && enemies.length===0 && !waveFinished){
+    wave++;
+    money+=80;
+    waveFinished=true;
+  }
+
+  // muerte
+  if(towerHP<=0){
+    inShop=true;
+  }
+
+  if(inShop){
+    ctx.setTransform(1,0,0,1,0,0);
+    ctx.fillStyle="black";
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+
+    ctx.fillStyle="white";
+    ctx.font="30px Arial";
+    ctx.fillText("GAME OVER", center.x-100,200);
+    ctx.fillText("ESPACIO para reiniciar", center.x-150,260);
+
+    return requestAnimationFrame(gameLoop);
+  }
+
+  ui.innerHTML=`❤️ ${Math.floor(towerHP)}<br>💰 ${money}<br>🌊 ${wave}`;
+
+  requestAnimationFrame(gameLoop);
+}
+
+gameLoop();
+</script>
+
+</body>
+</html>
